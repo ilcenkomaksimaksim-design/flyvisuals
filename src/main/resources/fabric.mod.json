@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "flyvisuals",
+  "version": "${version}",
+  "name": "Fly Visuals",
+  "description": "Меню визуальных функций. Открывается на Right Shift.",
+  "environment": "client",
+  "entrypoints": { "client": ["flyvisuals.FlyVisualsClient"] },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

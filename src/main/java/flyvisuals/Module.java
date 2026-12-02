@@ -19,6 +19,8 @@ public class Module {
 
     public final String name, translation, category;
     public boolean enabled;
+    /** Плавная анимация переключателя 0..1 (используется в меню). */
+    public float anim;
     public final List<Setting> settings = new ArrayList<>();
 
     public Module(String name, String translation, String category) {

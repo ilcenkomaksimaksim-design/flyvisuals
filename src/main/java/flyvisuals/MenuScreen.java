@@ -172,7 +172,7 @@ public class MenuScreen extends Screen {
         // логотип
         txt(ctx, "FLY", x0 + 14, y0 + 14, ACCENT, true);
         txt(ctx, "VISUALS", x0 + 14 + textRenderer.getWidth("FLY ") , y0 + 14, TEXT, true);
-        txt(ctx, "v1.2.0", x0 + 14, y0 + 26, MUTE, false);
+        txt(ctx, "v1.3.0", x0 + 14, y0 + 26, MUTE, false);
 
         // вкладки
         for (int i = 0; i < TABS.length; i++) {

@@ -20,35 +20,24 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Чат с ИИ (Claude API) для вкладки «ИИ» в меню. */
+/** ИИ-помощник в меню (Anthropic API). Ключ хранится в config/flyvisuals-ai.json. */
 public class AiChat {
-    public static class Msg {
-        public final String role, text;   // role: user / assistant / sys
-        Msg(String role, String text) { this.role = role; this.text = text; }
-    }
+    public record Msg(String role, String text) {}
 
     public static final List<Msg> HISTORY = new CopyOnWriteArrayList<>();
-    public static volatile boolean busy = false;
+    public static volatile boolean busy;
     public static String key = "";
-    public static String model = "claude-haiku-5-5";
-
-    static final Pattern CMD = Pattern.compile("\\[\\[(on|off):([^\\]]+)\\]\\]", Pattern.CASE_INSENSITIVE);
-    static boolean loaded = false;
-
-    // ---------- настройки (ключ хранится в config/flyvisuals-ai.json) ----------
+    static final String MODEL = "claude-haiku-5-5";
+    static final Pattern CMD = Pattern.compile("\\[\\[(on|off):([^\\]]+)\\]\\]");
 
     static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("flyvisuals-ai.json"); }
 
     public static void load() {
-        if (loaded) return;
-        loaded = true;
         try {
             Path p = file();
-            if (Files.exists(p)) {
-                JsonObject o = JsonParser.parseString(Files.readString(p)).getAsJsonObject();
-                if (o.has("key")) key = o.get("key").getAsString();
-                if (o.has("model")) model = o.get("model").getAsString();
-            }
+            if (!Files.exists(p)) return;
+            JsonObject o = JsonParser.parseString(Files.readString(p)).getAsJsonObject();
+            if (o.has("key")) key = o.get("key").getAsString();
         } catch (Exception ignored) {}
     }
 
@@ -56,37 +45,30 @@ public class AiChat {
         try {
             JsonObject o = new JsonObject();
             o.addProperty("key", key);
-            o.addProperty("model", model);
+            o.addProperty("model", MODEL);
             Files.writeString(file(), o.toString());
         } catch (Exception ignored) {}
     }
 
-    // ---------- отправка ----------
-
-    /** @return true, если сообщение принято и отправлено. */
-    public static boolean send(String text) {
-        load();
-        if (busy || text.isBlank()) return false;
-        if (key.isBlank()) {
-            HISTORY.add(new Msg("sys", "Сначала вставь API-ключ в поле сверху."));
-            return false;
-        }
+    public static void send(String text) {
         HISTORY.add(new Msg("user", text));
-        final String system = buildSystem();      // собираем в основном потоке
-        final List<Msg> snapshot = new ArrayList<>(HISTORY);
+        if (key == null || key.isBlank()) {
+            HISTORY.add(new Msg("assistant", "Сначала вставь API-ключ в поле сверху."));
+            return;
+        }
         busy = true;
+        List<Msg> snapshot = new ArrayList<>(HISTORY);
+        String system = buildSystem();
         Thread t = new Thread(() -> {
-            try {
-                handle(call(system, snapshot));
-            } catch (Exception e) {
-                HISTORY.add(new Msg("sys", "Ошибка: " + e.getMessage()));
-            } finally {
-                busy = false;
-            }
+            String reply;
+            try { reply = call(system, snapshot); }
+            catch (Exception e) { reply = "Ошибка: " + e.getMessage(); }
+            final String shown = applyCommands(reply);
+            HISTORY.add(new Msg("assistant", shown));
+            busy = false;
         }, "flyvisuals-ai");
         t.setDaemon(true);
         t.start();
-        return true;
     }
 
     static String buildSystem() {
@@ -98,83 +80,80 @@ public class AiChat {
             sb.append("- ").append(m.name).append(" — ").append(m.translation)
               .append(m.enabled ? " [вкл]" : " [выкл]").append('\n');
         }
-        sb.append("Сейчас реально работают только Jump Circles и Jump Particles, остальные функции пока заготовки без эффекта.\n");
+        sb.append("Сейчас реально работают только Jump Circles, Jump Particles и Fly Glow, остальные функции пока заготовки без эффекта. ");
+        sb.append("У работающих функций есть настройки (открываются правым кликом по карточке).\n");
         sb.append("Если пользователь просит включить или выключить функцию, добавь в конец ответа команду ");
         sb.append("[[on:Точное название]] или [[off:Точное название]], по одной на функцию. ");
         sb.append("Используй только названия из списка. Не добавляй команды, если об этом не просили.");
         return sb.toString();
     }
 
-    static String call(String system, List<Msg> snapshot) throws Exception {
-        List<Msg> ua = new ArrayList<>();
-        for (Msg m : snapshot) if (m.role.equals("user") || m.role.equals("assistant")) ua.add(m);
-        int from = Math.max(0, ua.size() - 20);
-        while (from < ua.size() && !ua.get(from).role.equals("user")) from++;
-
+    static String call(String system, List<Msg> msgs) throws Exception {
         JsonArray arr = new JsonArray();
-        for (int i = from; i < ua.size(); i++) {
-            JsonObject mo = new JsonObject();
-            mo.addProperty("role", ua.get(i).role);
-            mo.addProperty("content", ua.get(i).text);
-            arr.add(mo);
+        for (Msg m : msgs) {
+            JsonObject o = new JsonObject();
+            o.addProperty("role", m.role());
+            o.addProperty("content", m.text());
+            arr.add(o);
         }
         JsonObject body = new JsonObject();
-        body.addProperty("model", model);
-        body.addProperty("max_tokens", 700);
+        body.addProperty("model", MODEL);
+        body.addProperty("max_tokens", 400);
         body.addProperty("system", system);
         body.add("messages", arr);
 
         HttpURLConnection c = (HttpURLConnection) URI.create("https://api.anthropic.com/v1/messages").toURL().openConnection();
         c.setRequestMethod("POST");
-        c.setConnectTimeout(15000);
+        c.setConnectTimeout(10000);
         c.setReadTimeout(60000);
         c.setDoOutput(true);
         c.setRequestProperty("content-type", "application/json");
-        c.setRequestProperty("x-api-key", key);
+        c.setRequestProperty("x-api-key", key.trim());
         c.setRequestProperty("anthropic-version", "2023-06-01");
         try (OutputStream os = c.getOutputStream()) {
             os.write(body.toString().getBytes(StandardCharsets.UTF_8));
         }
         int code = c.getResponseCode();
         InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
-        if (is == null) throw new RuntimeException("HTTP " + code);
-        String resp = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-        JsonObject o = JsonParser.parseString(resp).getAsJsonObject();
+        String resp = is == null ? "" : new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        JsonObject json = null;
+        try {
+            JsonElement el = JsonParser.parseString(resp);
+            if (el.isJsonObject()) json = el.getAsJsonObject();
+        } catch (Exception ignored) {}
         if (code >= 400) {
-            String msg = resp;
-            if (o.has("error") && o.get("error").isJsonObject() && o.getAsJsonObject("error").has("message"))
-                msg = o.getAsJsonObject("error").get("message").getAsString();
-            throw new RuntimeException("HTTP " + code + ": " + msg);
+            String msg = "HTTP " + code;
+            if (json != null && json.has("error") && json.get("error").isJsonObject()
+                && json.getAsJsonObject("error").has("message")) {
+                msg = json.getAsJsonObject("error").get("message").getAsString();
+            }
+            throw new Exception(msg);
         }
-        StringBuilder sb = new StringBuilder();
-        for (JsonElement e : o.getAsJsonArray("content")) {
-            JsonObject b = e.getAsJsonObject();
-            if (b.has("type") && b.get("type").getAsString().equals("text")) sb.append(b.get("text").getAsString());
+        StringBuilder out = new StringBuilder();
+        if (json != null && json.has("content")) {
+            for (JsonElement e : json.getAsJsonArray("content")) {
+                JsonObject b = e.getAsJsonObject();
+                if (b.has("text")) out.append(b.get("text").getAsString());
+            }
         }
-        return sb.toString();
+        return out.toString().trim();
     }
 
-    /** Показывает ответ и выполняет команды [[on:..]] / [[off:..]] в основном потоке. */
-    static void handle(String reply) {
-        List<String[]> cmds = new ArrayList<>();
+    /** Выполняет команды [[on:..]] / [[off:..]] из ответа и вырезает их из текста. */
+    static String applyCommands(String reply) {
         Matcher m = CMD.matcher(reply);
-        while (m.find()) cmds.add(new String[]{m.group(1).toLowerCase(), m.group(2).trim()});
+        List<String[]> cmds = new ArrayList<>();
+        while (m.find()) cmds.add(new String[]{m.group(1), m.group(2)});
         String clean = CMD.matcher(reply).replaceAll("").trim();
-        HISTORY.add(new Msg("assistant", clean.isEmpty() ? "Готово." : clean));
-        if (cmds.isEmpty()) return;
-        MinecraftClient.getInstance().execute(() -> {
-            for (String[] cmd : cmds) {
-                Module found = null;
-                for (Module mod : Modules.ALL) {
-                    if (mod.name.equalsIgnoreCase(cmd[1]) || mod.translation.equalsIgnoreCase(cmd[1])) { found = mod; break; }
+        if (!cmds.isEmpty()) {
+            MinecraftClient.getInstance().execute(() -> {
+                for (String[] c : cmds) {
+                    Module mod = Modules.find(c[1]);
+                    if (mod != null) { mod.enabled = c[0].equals("on"); }
                 }
-                if (found == null) {
-                    HISTORY.add(new Msg("sys", "Не нашёл функцию: " + cmd[1]));
-                } else {
-                    found.enabled = cmd[0].equals("on");
-                    HISTORY.add(new Msg("sys", (found.enabled ? "Включено: " : "Выключено: ") + found.name));
-                }
-            }
-        });
+                Config.save();
+            });
+        }
+        return clean.isEmpty() ? "Готово." : clean;
     }
 }

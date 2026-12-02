@@ -6,6 +6,7 @@
   "description": "Меню визуальных функций. Открывается на Right Shift.",
   "environment": "client",
   "entrypoints": { "client": ["flyvisuals.FlyVisualsClient"] },
+  "mixins": ["flyvisuals.mixins.json"],
   "depends": {
     "fabricloader": ">=0.16.0",
     "minecraft": "~1.21.4",

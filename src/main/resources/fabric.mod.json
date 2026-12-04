@@ -3,14 +3,8 @@
   "id": "flyvisuals",
   "version": "${version}",
   "name": "Fly Visuals",
-  "description": "Меню визуальных функций. Открывается на Right Shift.",
+  "description": "Візуали, звуки та ефекти. Меню: Right Shift.",
   "environment": "client",
-  "mixins": ["flyvisuals.mixins.json"],
-  "entrypoints": { "client": ["flyvisuals.FlyVisualsClient"] },
-  "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.4",
-    "java": ">=21",
-    "fabric-api": "*"
-  }
+  "entrypoints": { "client": ["net.flyvisuals.FlyVisualsClient"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.4", "java": ">=21", "fabric-api": "*" }
 }
